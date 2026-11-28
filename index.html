@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Business Memory Planner: a small Scalio-style prototype</title>
+<style>
+  :root{--bg:#faf8f5;--card:#fff;--ink:#1f1d1a;--mute:#6b665e;--line:#e6e1d8;--acc:#e8572a;--ok:#2f7d4f;--warn:#b7791f;--bad:#b83232}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);font-size:14px;line-height:1.45}
+  header{padding:22px 28px 10px}
+  h1{font-size:20px;margin:0 0 4px}
+  header p{margin:0;color:var(--mute);max-width:900px}
+  main{display:grid;grid-template-columns:340px 1fr;gap:18px;padding:14px 28px 40px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+  h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--mute);margin:0 0 10px}
+  select,input,button{font:inherit}
+  select,input[type=date]{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:#fff}
+  .fact{border:1px solid var(--line);border-radius:8px;padding:7px 9px;margin:6px 0;font-size:13px}
+  .fact .k{font-size:11px;color:var(--mute);display:flex;justify-content:space-between;gap:6px}
+  .fact.stale{background:#fff6f4;border-color:#f1c6bb}
+  .fact.stale .v{text-decoration:line-through;color:var(--mute)}
+  .pill{font-size:10.5px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);white-space:nowrap}
+  .pill.ok{color:var(--ok);border-color:#bfe0cb}.pill.bad{color:var(--bad);border-color:#efc2c2}.pill.warn{color:var(--warn);border-color:#ecd7ad}
+  .row{display:flex;gap:8px;align-items:center;margin:8px 0}
+  .row label{min-width:86px;color:var(--mute);font-size:12px}
+  button{padding:7px 12px;border-radius:7px;border:1px solid var(--acc);background:var(--acc);color:#fff;cursor:pointer}
+  button.ghost{background:#fff;color:var(--acc)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+  .post{border:1px solid var(--line);border-radius:10px;padding:12px;background:#fff;display:flex;flex-direction:column;gap:7px}
+  .post .day{font-weight:600}
+  .post .fmt{font-size:11px;color:var(--mute)}
+  .post .cap{white-space:pre-wrap}
+  .uses{display:flex;flex-wrap:wrap;gap:4px}
+  .uses span{font-size:11px;background:#f3efe8;border-radius:5px;padding:1px 6px}
+  .checks{font-size:12px;border-top:1px dashed var(--line);padding-top:6px}
+  .checks div{display:flex;gap:6px}
+  .blocked{border-color:#efc2c2;background:#fffafa}
+  .summary{display:flex;gap:18px;flex-wrap:wrap;margin-bottom:12px}
+  .summary b{font-size:18px;display:block}
+  .note{color:var(--mute);font-size:12px;margin-top:10px}
+  table{border-collapse:collapse;width:100%;font-size:12.5px}
+  td,th{border-bottom:1px solid var(--line);padding:5px 6px;text-align:left;vertical-align:top}
+  @media (max-width:900px){main{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Business Memory Planner</h1>
+  <p>A week of posts for a small business, planned from what the AI "remembers" about it. Every post shows which memory facts it used, and a post is held back if it leans on a fact that has expired (an offer that ended, a dish that's off the menu). Sample data only; built as a small prototype for Scalio's AI marketing team.</p>
+</header>
+<main>
+  <section>
+    <div class="card">
+      <h2>Business</h2>
+      <select id="biz"></select>
+      <div class="row"><label>Week starting</label><input type="date" id="week"></div>
+      <div class="row"><label>Posts / week</label>
+        <select id="n"><option>3</option><option selected>5</option><option>7</option></select></div>
+      <div class="row"><button id="plan">Plan the week</button><button class="ghost" id="addfact">Owner says…</button></div>
+      <div class="note" id="ownerNote"></div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <h2>Memory <span id="memcount" style="text-transform:none"></span></h2>
+      <div id="facts"></div>
+      <div class="note">Each fact has a source and a valid-until date. Expired facts stay in memory (history) but can't be used in new posts.</div>
+    </div>
+  </section>
+  <section>
+    <div class="card">
+      <h2>Plan</h2>
+      <div class="summary" id="summary"></div>
+      <div class="grid" id="posts"></div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <h2>Tool calls (trace)</h2>
+      <table id="trace"><thead><tr><th>#</th><th>Tool</th><th>Args</th><th>Result</th></tr></thead><tbody></tbody></table>
+      <div class="note">In production these would be real function calls from the agent (memory.search, calendar.events, content.check). Here they're deterministic so the plan is repeatable and easy to eval.</div>
+    </div>
+  </section>
+</main>
+<script>
+const BUSINESSES = {
+  cafe: {
+    name: "Brew & Bun Café, Indiranagar",
+    tone: "warm, a little playful", cta: "Come try it before the evening rush ☕", newFact: "This week only: free cookie with any cold brew",
+    lang: "English with a bit of Hinglish",
+    facts: [
+      {id:"F1", type:"product", text:"Signature: cold brew with jaggery syrup", source:"menu upload", until:null},
+      {id:"F2", type:"product", text:"Weekend special: masala bun platter", source:"owner chat", until:null},
+      {id:"F3", type:"offer", text:"Diwali combo: 2 coffees + 1 bun at ₹299", source:"owner chat", until:"2026-11-12"},
+      {id:"F4", type:"offer", text:"Students get 10% off on weekdays (show ID)", source:"owner chat", until:"2026-12-31"},
+      {id:"F5", type:"event", text:"Open mic every Friday 7 pm", source:"Instagram bio", until:null},
+      {id:"F6", type:"audience", text:"Most visitors: students and WFH folks, 3–7 pm", source:"POS summary", until:null},
+      {id:"F7", type:"product", text:"Hazelnut latte", source:"menu upload", until:"2026-11-20", note:"removed from menu"},
+      {id:"F8", type:"fact", text:"Free Wi-Fi and plug points at every table", source:"Google profile", until:null},
+    ]
+  },
+  salon: {
+    name: "Glow Studio, Koramangala",
+    tone: "friendly and confident", cta: "Book your slot on WhatsApp 💇", newFact: "This week only: free hair wash with any colour service",
+    lang: "English",
+    facts: [
+      {id:"S1", type:"product", text:"Keratin treatment, 2.5 hrs, from ₹3,499", source:"price list", until:null},
+      {id:"S2", type:"offer", text:"Bridal package booking open for Dec–Feb", source:"owner chat", until:"2027-01-31"},
+      {id:"S3", type:"offer", text:"Monsoon hair spa at ₹999", source:"owner chat", until:"2026-09-30"},
+      {id:"S4", type:"event", text:"Closed on Tuesdays", source:"Google profile", until:null},
+      {id:"S5", type:"audience", text:"Repeat clients are mostly 25–40, book via WhatsApp", source:"booking export", until:null},
+      {id:"S6", type:"fact", text:"Senior stylist Meera has 9 years of experience", source:"owner chat", until:null},
+      {id:"S7", type:"product", text:"Nail art add-on ₹499", source:"price list", until:null},
+    ]
+  },
+  kirana: {
+    name: "Sharma Fresh Mart, HSR",
+    tone: "simple and helpful", cta: "Order on WhatsApp and we deliver 🛒", newFact: "This Sunday: 10% off on all fruits",
+    lang: "English + Hindi",
+    facts: [
+      {id:"K1", type:"fact", text:"Free home delivery within 2 km, orders above ₹500", source:"owner chat", until:null},
+      {id:"K2", type:"product", text:"Fresh vegetables arrive daily by 7 am", source:"owner chat", until:null},
+      {id:"K3", type:"offer", text:"Winter pack: 5 kg atta + 1 L ghee combo", source:"owner chat", until:"2026-12-15"},
+      {id:"K4", type:"offer", text:"Chhath puja essentials kit", source:"owner chat", until:"2026-11-08"},
+      {id:"K5", type:"audience", text:"Orders peak Sunday morning", source:"POS summary", until:null},
+      {id:"K6", type:"fact", text:"Accepts UPI and pay-later for regulars", source:"owner chat", until:null},
+    ]
+  }
+};
+
+// post templates: what each slot needs from memory
+const SLOTS = [
+  {fmt:"Reel", goal:"show the hero product", needs:["product"], prefer:"signature"},
+  {fmt:"Carousel", goal:"push the live offer", needs:["offer"]},
+  {fmt:"Story", goal:"remind about an event or timing", needs:["event"]},
+  {fmt:"Post", goal:"why people pick us", needs:["fact"]},
+  {fmt:"Reel", goal:"weekend / peak-time nudge", needs:["audience","product"]},
+  {fmt:"Story", goal:"second offer or add-on", needs:["offer","product"]},
+  {fmt:"Post", goal:"behind the scenes", needs:["fact","product"]},
+];
+
+const ASK = {
+  offer: "Any offer running this week? The last one I know of has ended.",
+  event: "Anything happening at the store this week, like an event or new timings?",
+  product: "Which item should we show off this week?",
+  fact: "What do customers usually thank you for?",
+  audience: "When do most customers come in?"
+};
+const $ = s => document.querySelector(s);
+const bizSel = $("#biz");
+Object.entries(BUSINESSES).forEach(([k,b]) => bizSel.insertAdjacentHTML("beforeend", `<option value="${k}">${b.name}</option>`));
+$("#week").value = "2026-11-30";
+
+let trace = [];
+function call(tool, args, result){ trace.push({tool,args,result}); return result; }
+
+function isLive(f, onDate){ return !f.until || f.until >= onDate; }
+function addDays(iso, d){ const [y,m,dd] = iso.split("-").map(Number); const x = new Date(Date.UTC(y,m-1,dd+d)); return x.toISOString().slice(0,10); }
+const WD = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"], MO = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+function wd(iso){ const [y,m,d] = iso.split("-").map(Number); return WD[new Date(Date.UTC(y,m-1,d)).getUTCDay()]; }
+function dayName(iso){ const [y,m,d] = iso.split("-").map(Number); return `${wd(iso)}, ${d} ${MO[m-1]}`; }
+
+function renderFacts(biz, weekStart){
+  const b = BUSINESSES[biz];
+  $("#memcount").textContent = `(${b.facts.length} facts)`;
+  $("#facts").innerHTML = b.facts.map(f => {
+    const live = isLive(f, weekStart);
+    return `<div class="fact ${live?"":"stale"}"><div class="k"><span>${f.id} · ${f.type} · ${f.source}</span>
+      <span class="pill ${live?"ok":"bad"}">${f.until ? (live? "until "+f.until : "expired "+f.until) : "no expiry"}</span></div>
+      <div class="v">${f.text}${f.note? " ("+f.note+")":""}</div></div>`;
+  }).join("");
+}
+
+function pickFact(facts, type, used, day, prefer){
+  // memory.search: live facts of a type, least-used first, prefer signature items
+  let c = facts.filter(f => f.type===type && isLive(f, day));
+  c.sort((a,b) => (used[a.id]||0)-(used[b.id]||0) || ((prefer && b.text.toLowerCase().includes(prefer))?1:0) - ((prefer && a.text.toLowerCase().includes(prefer))?1:0));
+  const all = facts.filter(f => f.type===type);
+  call("memory.search", `{type:"${type}", valid_on:"${day}"}`, c.length ? `${c.length} live → ${c[0].id}` : `0 live (${all.length} expired)`);
+  return c[0] || null;
+}
+
+function caption(slot, facts, b){
+  const t = facts.map(f => f.text);
+  switch(slot.goal){
+    case "show the hero product": return `${t[0]}. ${b.cta}`;
+    case "push the live offer": return `${t[0]}. Tell your friends, valid till the date in our bio.`;
+    case "remind about an event or timing": return `Heads up: ${t[0].charAt(0).toLowerCase()+t[0].slice(1)}. Save this so you don't forget.`;
+    case "why people pick us": return `Small thing, big difference: ${t[0].charAt(0).toLowerCase()+t[0].slice(1)}.`;
+    case "weekend / peak-time nudge": return `When to come by? ${t[0]}.${t[1] ? " Don't miss: "+t[1].charAt(0).toLowerCase()+t[1].slice(1)+"." : ""}`;
+    case "second offer or add-on": return `${t[0]}${t[1] ? ". Add "+t[1].toLowerCase() : ""}.`;
+    default: return `${t.join(". ")}.`;
+  }
+}
+
+function checks(post, b, day){
+  const out = [];
+  const stale = post.uses.filter(f => !isLive(f, day));
+  out.push(stale.length ? ["bad", `uses expired fact ${stale.map(f=>f.id).join(", ")}`] : ["ok","all facts live on "+day]);
+  const nums = (post.text.match(/₹[\d,]+|\d+%/g) || []);
+  const grounded = nums.every(n => post.uses.some(f => f.text.includes(n)));
+  out.push(grounded ? ["ok", nums.length ? `prices/discounts match memory (${nums.join(", ")})` : "no numbers to verify"] : ["bad","number not found in memory"]);
+  const closed = b.facts.find(f => /closed on (\w+)/i.test(f.text));
+  if (closed){
+    const d = closed.text.match(/closed on (\w+)/i)[1].slice(0,3).toLowerCase();
+    const isClosed = wd(day).toLowerCase()===d;
+    out.push(isClosed ? ["warn","business is closed this day → moved"] : ["ok","business open this day"]);
+  }
+  return out;
+}
+
+function plan(){
+  trace = [];
+  const biz = bizSel.value, b = BUSINESSES[biz], weekStart = $("#week").value, n = +$("#n").value;
+  renderFacts(biz, weekStart);
+  call("calendar.events", `{biz:"${biz}", week:"${weekStart}"}`, "none special");
+  const used = {}, posts = [];
+  const gap = Math.max(1, Math.floor(7 / n));
+  for (let i=0, s=0; i<n; i++, s++){
+    let day = addDays(weekStart, Math.min(6, i*gap));
+    const slot = SLOTS[s % SLOTS.length];
+    const uses = [];
+    let missing = null;
+    for (const type of slot.needs){
+      const f = pickFact(b.facts, type, used, day, slot.prefer);
+      if (f){ uses.push(f); used[f.id]=(used[f.id]||0)+1; } else if (uses.length===0) missing = type;
+    }
+    if (missing){
+      call("planner.skip_slot", `{slot:"${slot.goal}"}`, `no live ${missing} fact → ask owner instead of inventing one`);
+      posts.push({day, slot, uses:[], text:null, missing}); continue;
+    }
+    let text = caption(slot, uses, b);
+    let post = {day, slot, uses, text};
+    let ck = checks(post, b, day);
+    if (ck.some(c => c[0]==="warn")){ day = addDays(day,1); post.day = day; ck = checks(post,b,day); }
+    call("content.check", `{post:${i+1}, facts:[${uses.map(f=>f.id)}]}`, ck.every(c=>c[0]!=="bad") ? "pass" : "blocked");
+    post.checks = ck;
+    posts.push(post);
+  }
+  render(posts, b, weekStart);
+}
+
+function render(posts, b, weekStart){
+  const live = b.facts.filter(f => isLive(f, weekStart)).length;
+  const expired = b.facts.length - live;
+  const ready = posts.filter(p => p.text && p.checks.every(c=>c[0]!=="bad")).length;
+  const asks = posts.filter(p => !p.text).length;
+  $("#summary").innerHTML = `<div><b>${ready}</b>posts ready</div><div><b>${asks}</b>questions for owner</div>
+    <div><b>${live}</b>live facts used from</div><div><b>${expired}</b>expired facts kept out</div><div><b>${b.tone}</b>tone · ${b.lang}</div>`;
+  $("#posts").innerHTML = posts.map(p => {
+    if (!p.text) return `<div class="post blocked"><div class="day">${dayName(p.day)}</div><div class="fmt">${p.slot.fmt} · ${p.slot.goal}</div>
+      <div>No live <b>${p.missing}</b> in memory, so the agent asks instead of making one up:</div>
+      <div class="cap"><i>"${ASK[p.missing] || "Anything new I should know this week?"}"</i></div></div>`;
+    return `<div class="post"><div class="day">${dayName(p.day)}</div><div class="fmt">${p.slot.fmt} · ${p.slot.goal}</div>
+      <div class="cap">${p.text}</div>
+      <div class="uses">${p.uses.map(f=>`<span title="${f.source}">${f.id}: ${f.text.slice(0,32)}${f.text.length>32?"…":""}</span>`).join("")}</div>
+      <div class="checks">${p.checks.map(c=>`<div><span class="pill ${c[0]}">${c[0]}</span><span>${c[1]}</span></div>`).join("")}</div></div>`;
+  }).join("");
+  $("#trace tbody").innerHTML = trace.map((t,i)=>`<tr><td>${i+1}</td><td>${t.tool}</td><td><code>${t.args}</code></td><td>${t.result}</td></tr>`).join("");
+}
+
+$("#plan").onclick = plan;
+bizSel.onchange = plan;
+$("#week").onchange = plan;
+$("#n").onchange = plan;
+$("#addfact").onclick = () => {
+  const b = BUSINESSES[bizSel.value];
+  const id = "N" + (b.facts.length+1);
+  const wk = $("#week").value;
+  const nf = {id, type:"offer", text:b.newFact, source:"owner chat (new)", until:addDays(wk,6)};
+  if (!b.facts.some(f=>f.text===nf.text)) b.facts.push(nf);
+  $("#ownerNote").textContent = `Saved ${id} to memory with valid-until ${nf.until}. Re-planned.`;
+  plan();
+};
+plan();
+</script>
+</body>
+</html>
